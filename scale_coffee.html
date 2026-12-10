@@ -3,8 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>コーヒー豆 15gチャレンジ</title>
-  <meta name="claude:search" content="ビンのコーヒー豆をスプーンですくい、スケールの上の器にちょうど15.0〜15.4グラム入れるまでの時間を競う物理パズルゲームのプロトタイプ。豆は大きさと重さがばらばらで、スプーンは手の震えでこぼれやすい。木のカウンターにガラスのビンとデジタルスケールが並ぶ2Dイラスト調の画面。クソアプリ、計量ゲーム、タイムアタック。">
+  <title>コーヒー豆 10gチャレンジ</title>
+  <meta name="claude:search" content="ビンのコーヒー豆をスプーンですくい、スケールの上の器にちょうど10.0〜10.3グラム入れるまでの時間を競う物理パズルゲームのプロトタイプ。豆は大きさと重さがばらばらで、スプーンは手の震えでこぼれやすい。木のカウンターにガラスのビンとデジタルスケールが並ぶ2Dイラスト調の画面。クソアプリ、計量ゲーム、タイムアタック。">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;800&family=Share+Tech+Mono&display=swap" rel="stylesheet">
@@ -186,6 +186,14 @@
       padding: 0 18px;
       margin: 6px;
     }
+    a.ghost {
+      display: inline-flex;
+      align-items: center;
+      vertical-align: middle;
+      min-height: 44px;
+      border-radius: 12px;
+      text-decoration: none;
+    }
 
     /* 操作ボタン */
     .ctl {
@@ -239,8 +247,8 @@
   <!-- 見出し -->
   <div class="band band--header">
     <header class="wrap">
-      <h1>コーヒー豆 15gチャレンジ</h1>
-      <p>ビンの豆をスプーンですくって、器にぴったり 15.0〜15.4g。こぼした豆は二度と戻りません。</p>
+      <h1>コーヒー豆 10gチャレンジ</h1>
+      <p>ビンの豆をスプーンですくって、器にぴったり 10.0〜10.3g。こぼした豆は二度と戻りません。</p>
       <span class="tag">クソアプリ Advent Calendar 用プロトタイプ</span>
     </header>
   </div>
@@ -271,14 +279,14 @@
         <canvas id="cv" aria-label="ゲーム画面：ビン、スプーン、スケールの上の器"></canvas>
         <div class="ov" id="ov">
           <div class="card" id="card">
-            <h2>15.0〜15.4g を計れ</h2>
+            <h2>10.0〜10.3g を計れ</h2>
             <ul>
               <li>マウス（スマホは指）でスプーンを動かす</li>
               <li>ホイール・A / D キー・下のボタンでスプーンを傾ける</li>
-              <li>器の重さが 15.0〜15.4g で「安定」したらクリア</li>
+              <li>器の重さが 10.0〜10.3g で「安定」したらクリア</li>
               <li>入れすぎたら器からすくってビンに戻せる</li>
               <li>床やスケールに落ちた豆は灰色になり、もう拾えない</li>
-              <li>残りの豆を全部集めても 15g に届かなくなったら失格</li>
+              <li>残りの豆を全部集めても 10g に届かなくなったら失格</li>
             </ul>
             <p class="best" id="bestS"></p>
             <button class="go" id="startB">スタート</button>

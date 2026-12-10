@@ -7,8 +7,8 @@ const FLOOR = 520;      // カウンター上面の y
 const TREMOR = 1;       // 手の震えの強さ
 const SPOON_ACC = 0.45; // スプーンの最大加速度（1ステップあたり）
 
-const TARGET_MIN = 15.0;
-const TARGET_MAX = 15.4;
+const TARGET_MIN = 10.0;
+const TARGET_MAX = 10.3;
 const STABLE_SHOW_FRAMES = 40;  // 「安定」表示に必要なフレーム数
 const STABLE_CLEAR_FRAMES = 45; // クリア判定に必要なフレーム数
 const BEAN_COUNT = 260;
@@ -403,7 +403,7 @@ function drawBackground() {
   ctx.fillStyle = '#5a3a22aa';
   ctx.font = '700 15px "M PLUS Rounded 1c",sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('ここに 15.0〜15.4g', 690, 350);
+  ctx.fillText('ここに 10.0〜10.3g', 690, 350);
   ctx.fillText('ビン', 160, 166);
 }
 
@@ -572,7 +572,7 @@ function finish(ok, grams, elapsed) {
     } catch (e) {}
   }
 
-  const share = `コーヒー豆 15gチャレンジ ${grams.toFixed(1)}g / ${elapsed.toFixed(1)}秒 / 犠牲になった豆 ${droppedCount}粒 #クソアプリ`;
+  const share = `コーヒー豆 10gチャレンジ ${grams.toFixed(1)}g / ${elapsed.toFixed(1)}秒 / 犠牲になった豆 ${droppedCount}粒 #クソアプリ`;
 
   const card = $('card');
   card.innerHTML = ok
@@ -581,7 +581,7 @@ function finish(ok, grams, elapsed) {
        <p>犠牲になった豆 ${droppedCount} 粒</p>
        <p style="opacity:.85">お湯 ${Math.round(grams * 16)}ml で抽出しました ☕</p>`
     : `<h2>失格…</h2>
-       <p>残りの豆を全部集めても 15g に届きません。</p>
+       <p>残りの豆を全部集めても 10g に届きません。</p>
        <p>犠牲になった豆 ${droppedCount} 粒</p>`;
 
   const row = document.createElement('div');
@@ -594,16 +594,25 @@ function finish(ok, grams, elapsed) {
   row.append(retry);
 
   if (ok) {
-    const copy = document.createElement('button');
-    copy.className = 'ghost';
-    copy.textContent = '結果をコピー';
-    copy.onclick = () => {
-      navigator.clipboard?.writeText(share).then(
-        () => (copy.textContent = 'コピーしました'),
-        () => (copy.textContent = 'コピーできませんでした'),
-      );
-    };
-    row.append(copy);
+    // X の投稿画面を文面入りで開く
+    const post = document.createElement('a');
+    post.className = 'ghost';
+    post.textContent = 'Xでポスト';
+    post.href = 'https://x.com/intent/post?' + new URLSearchParams({ text: share, url: location.href });
+    post.target = '_blank';
+    post.rel = 'noopener';
+    row.append(post);
+
+    // スマホでは OS の共有メニューも使えるようにする
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) {
+      const shareBtn = document.createElement('button');
+      shareBtn.className = 'ghost';
+      shareBtn.textContent = 'シェア';
+      shareBtn.onclick = () => {
+        navigator.share({ text: share, url: location.href }).catch(() => {});
+      };
+      row.append(shareBtn);
+    }
   }
 
   card.append(row);
