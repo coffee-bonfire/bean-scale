@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>コーヒー豆 15gチャレンジ</title>
+  <meta name="claude:search" content="ビンのコーヒー豆をスプーンですくい、スケールの上の器にちょうど15.0〜15.4グラム入れるまでの時間を競う物理パズルゲームのプロトタイプ。豆は大きさと重さがばらばらで、スプーンは手の震えでこぼれやすい。木のカウンターにガラスのビンとデジタルスケールが並ぶ2Dイラスト調の画面。クソアプリ、計量ゲーム、タイムアタック。">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@500;800&family=Share+Tech+Mono&display=swap" rel="stylesheet">
+
+  <style>
+    /* VOICE: 喫茶店のカウンターで遊ぶ、間抜けだけど本気の計量ゲーム
+       IDEA: 本物のキッチンスケールとガラスのキャニスター
+       PICTURE: 木のカウンターに並ぶビン・器・スケール・スプーン（ゲーム画面そのもの）
+       COLOUR and TYPE: 焙煎ブラウン主体＋クリーム、LCDグリーンを差し色 / M PLUS Rounded 1c + Share Tech Mono
+       LAYOUT: 控えめな見出し → ゲーム筐体 → 操作ボタン → 実装メモ */
+
+    /* ===== ベース ===== */
+    :root {
+      color-scheme: light dark;
+      --bg:    light-dark(#f4ece1, #1a1310);
+      --ink:   light-dark(#2a1b12, #f1e6d8);
+      --sub:   light-dark(#6e5646, #bba796);
+      --panel: light-dark(#3b2619, #2b1d15);
+      --lcd:   #b8e986;
+      --acc:   light-dark(#b5541c, #e58a4e);
+    }
+    :root[data-theme=light] { color-scheme: light; }
+    :root[data-theme=dark]  { color-scheme: dark; }
+
+    * {
+      box-sizing: border-box;
+      min-width: 0;
+    }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 16px/1.55 "M PLUS Rounded 1c", system-ui, sans-serif;
+      overflow-x: clip;
+    }
+    .band {
+      padding: clamp(18px, 3vw, 36px) max(4vw, 14px);
+    }
+    .band--header { padding-bottom: 12px; }
+    .band--game   { padding-top: 0; }
+    .band--memo   { padding-top: 8px; }
+    .wrap {
+      max-width: 960px;
+      margin: 0 auto;
+    }
+    button {
+      font: inherit;
+      min-height: 44px;
+      border-radius: 12px;
+      border: 0;
+      cursor: pointer;
+    }
+    button:focus-visible {
+      outline: 3px solid var(--acc);
+      outline-offset: 2px;
+    }
+    @media (prefers-reduced-motion: reduce) {
+      *, *::before, *::after {
+        animation: none !important;
+        transition: none !important;
+      }
+    }
+
+    /* ===== 見出し ===== */
+    header h1 {
+      font-size: clamp(26px, 4vw, 36px);
+      line-height: 1.1;
+      margin: 0 0 6px;
+      font-weight: 800;
+      text-wrap: balance;
+    }
+    header p {
+      margin: 0;
+      color: var(--sub);
+    }
+    .tag {
+      display: inline-block;
+      font-size: 13px;
+      color: var(--sub);
+      border: 1px solid currentColor;
+      border-radius: 99px;
+      padding: 1px 10px;
+      margin-top: 8px;
+    }
+
+    /* ===== ゲーム筐体 ===== */
+    .housing {
+      background: var(--panel);
+      border-radius: 22px;
+      padding: 12px;
+      box-shadow: 0 18px 40px -20px #000a;
+    }
+
+    /* HUD（スケール・タイム・こぼした豆・ビンの残り） */
+    .hud {
+      display: grid;
+      grid-template-columns: 1.3fr 1fr 1fr 1fr;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+    .hud div {
+      background: #0000004d;
+      border-radius: 12px;
+      padding: 6px 12px;
+      color: #f1e6d8;
+    }
+    .hud small {
+      display: block;
+      font-size: 13px;
+      opacity: .75;
+    }
+    .hud b {
+      font: 400 clamp(20px, 3vw, 30px)/1.1 "Share Tech Mono", monospace;
+      white-space: nowrap;
+    }
+    .hud b.unit { font-size: 16px; }
+    .hud .w b   { color: var(--lcd); }
+    .hud .w i {
+      font-style: normal;
+      font-size: 13px;
+      margin-left: 8px;
+      opacity: .25;
+      color: var(--lcd);
+    }
+    .hud .w i.on { opacity: 1; }
+
+    /* キャンバスとオーバーレイ */
+    .stage {
+      position: relative;
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      aspect-ratio: 900 / 560;
+      touch-action: none;
+      cursor: none;
+    }
+    .ov {
+      position: absolute;
+      inset: 0;
+      display: grid;
+      place-items: center;
+      background: #1a1310d9;
+      color: #f6ecdf;
+      text-align: center;
+      padding: 16px;
+      overflow: auto;
+    }
+    .ov[hidden] { display: none; }
+    .ov .card   { max-width: 480px; }
+    .ov h2 {
+      font-size: clamp(22px, 4vw, 34px);
+      margin: 0 0 8px;
+      line-height: 1.15;
+    }
+    .ov p { margin: 0 0 6px; }
+    .ov ul {
+      text-align: left;
+      margin: 8px 0 14px;
+      padding-left: 1.2em;
+      font-size: 15px;
+    }
+    .ov .best {
+      font-size: 14px;
+      opacity: .8;
+    }
+    .go {
+      background: var(--acc);
+      color: #fff;
+      font-weight: 800;
+      padding: 0 28px;
+      font-size: 18px;
+    }
+    .ghost {
+      background: #ffffff26;
+      color: #f6ecdf;
+      padding: 0 18px;
+      margin: 6px;
+    }
+
+    /* 操作ボタン */
+    .ctl {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-top: 10px;
+      align-items: center;
+    }
+    .ctl button {
+      background: #f1e6d8;
+      color: #2a1b12;
+      font-weight: 800;
+      padding: 0 18px;
+      flex: 1 1 110px;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+    }
+    .ctl span {
+      color: #d9c7b4;
+      font-size: 13px;
+      flex: 1 1 240px;
+    }
+
+    @media (max-width: 600px) {
+      .hud    { grid-template-columns: 1fr 1fr; }
+      .ov ul  { font-size: 14px; }
+    }
+
+    /* ===== 実装メモ ===== */
+    .memo {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+      gap: 20px;
+    }
+    .memo h3 {
+      font-size: 18px;
+      margin: 0 0 6px;
+    }
+    .memo ul {
+      margin: 0;
+      padding-left: 1.2em;
+      color: var(--sub);
+    }
+    .memo li { margin-bottom: 4px; }
+  </style>
+</head>
+
+<body>
+  <!-- 見出し -->
+  <div class="band band--header">
+    <header class="wrap">
+      <h1>コーヒー豆 15gチャレンジ</h1>
+      <p>ビンの豆をスプーンですくって、器にぴったり 15.0〜15.4g。こぼした豆は二度と戻りません。</p>
+      <span class="tag">クソアプリ Advent Calendar 用プロトタイプ</span>
+    </header>
+  </div>
+
+  <!-- ゲーム筐体 -->
+  <div class="band band--game">
+    <div class="wrap housing">
+      <div class="hud">
+        <div class="w">
+          <small>スケール</small>
+          <b id="wv">0.0</b><b class="unit"> g</b><i id="st">● 安定</i>
+        </div>
+        <div>
+          <small>タイム</small>
+          <b id="tv">0.0</b><b class="unit"> 秒</b>
+        </div>
+        <div>
+          <small>こぼした豆</small>
+          <b id="dv">0粒</b>
+        </div>
+        <div>
+          <small>ビンの残り</small>
+          <b id="jv">0粒</b>
+        </div>
+      </div>
+
+      <div class="stage">
+        <canvas id="cv" aria-label="ゲーム画面：ビン、スプーン、スケールの上の器"></canvas>
+        <div class="ov" id="ov">
+          <div class="card" id="card">
+            <h2>15.0〜15.4g を計れ</h2>
+            <ul>
+              <li>マウス（スマホは指）でスプーンを動かす</li>
+              <li>ホイール・A / D キー・下のボタンでスプーンを傾ける</li>
+              <li>器の重さが 15.0〜15.4g で「安定」したらクリア</li>
+              <li>入れすぎたら器からすくってビンに戻せる</li>
+              <li>床やスケールに落ちた豆は灰色になり、もう拾えない</li>
+              <li>残りの豆を全部集めても 15g に届かなくなったら失格</li>
+            </ul>
+            <p class="best" id="bestS"></p>
+            <button class="go" id="startB">スタート</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="ctl">
+        <button data-dir="-1" aria-label="左に傾ける">↺ 傾ける</button>
+        <button id="lvB">水平に戻す</button>
+        <button data-dir="1" aria-label="右に傾ける">傾ける ↻</button>
+        <span>ボタンは押している間だけ傾きます。S キーで水平に戻ります。</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 実装メモ -->
+  <div class="band band--memo">
+    <div class="wrap memo">
+      <section>
+        <h3>入っているクソ要素</h3>
+        <ul>
+          <li>豆は4種類：大 0.18g・中 0.15g・小 0.12g、たまに割れ豆 0.07g</li>
+          <li>手の震え（スプーンが常にプルプルする）</li>
+          <li>豆は滑りやすく、山盛りにすると運ぶ途中でこぼれる</li>
+          <li>スケールは豆が動くと数値がふらつき、止まるまで「安定」しない</li>
+        </ul>
+      </section>
+      <section>
+        <h3>調整しやすい場所（コード内）</h3>
+        <ul>
+          <li><code>KINDS</code>：豆の大きさ・重さ・出現率</li>
+          <li><code>BEAN_OPT</code>：摩擦・反発（こぼれやすさ）</li>
+          <li><code>makeSpoon</code>：スプーンの幅とフチの高さ（容量）</li>
+          <li><code>TREMOR</code>：手の震えの強さ</li>
+        </ul>
+      </section>
+    </div>
+  </div>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
+  <script type="module" src="main.js"></script>
+  </body>
+</html>
