@@ -1,3 +1,12 @@
+// ===== 全体の流れ =====
+// 1. 起動時に reset() で物理ワールド（壁・豆・スプーン）を作る
+// 2. loop() が毎フレーム呼ばれ、物理を2ステップ進める → tick() で計量・判定 → draw() で描画
+// 3. 物理ステップのたびに controlSpoon() がスプーンをポインタへ近づける（beforeUpdate イベント）
+// 4. 豆が床などに触れたら collisionStart イベントで灰色（dead）にする
+// 座標はすべて論理座標（900×560）。CSS で縮小表示しても、物理と判定はこの座標系で動く
+
+// Matter.js は CDN の <script> でグローバル変数 Matter として読み込まれる（import ではない）
+// そのため HTML では matter.min.js を main.js より先に読み込む必要がある
 const { Engine, Bodies, Body, Composite, Events } = Matter;
 
 // ===== 定数 =====
@@ -7,17 +16,24 @@ const FLOOR = 520;      // カウンター上面の y
 const TREMOR = 1;       // 手の震えの強さ
 const SPOON_ACC = 0.45; // スプーンの最大加速度（1ステップあたり）
 
+// 課題A: この2つは rules.js に移し、mg の整数＋引数で受け取る形にする予定
 const TARGET_MIN = 10.0;
 const TARGET_MAX = 10.3;
+// 「安定」表示の少し後にクリアさせることで、ランプが点いたのをプレイヤーが目で見てからクリアになる
 const STABLE_SHOW_FRAMES = 40;  // 「安定」表示に必要なフレーム数
 const STABLE_CLEAR_FRAMES = 45; // クリア判定に必要なフレーム数
 const BEAN_COUNT = 260;
 
 // 衝突カテゴリ
+// 値はビットフラグ（1, 2, 4, 8）。mask は「当たる相手のカテゴリ」を | でまとめたもの
+// Matter.js では、A の mask に B のカテゴリが入り、かつ B の mask に A のカテゴリが入っているときだけ衝突する
+// 既知の不具合: 壁の mask に CAT_SPOON がなく、スプーンの mask にも CAT_WALL がないので、スプーンが壁をすり抜ける
 const CAT_WALL = 1, CAT_SPOON = 2, CAT_BEAN = 4, CAT_DEAD = 8;
 const WALL_FILTER = { group: 0, category: CAT_WALL, mask: CAT_BEAN | CAT_DEAD };
 
 // 重さを量る範囲（器の内側）と、ビンの内側
+// 物理の物体ではなく、判定用の長方形。豆の中心がこの中にあるかで数える（inRect）
+// 課題B: CUP で数える方式をやめ、器にかかる接触力から重さを出す予定
 const CUP = { x1: 600, x2: 780, y1: 368, y2: 470 };
 const JAR = { x1: 70,  x2: 250, y1: 175, y2: 500 };
 
@@ -28,6 +44,14 @@ const KINDS = [
   { k: '小',   w: 0.12, rx: 6.2, ry: 4.2, p: 0.25 },
   { k: '割れ', w: 0.07, rx: 6.4, ry: 4.4, p: 0.05, half: true },
 ];
+// 豆の比重
+// p（出現率）の合計は 1.0 にする（pickKind が順に引いていくため）
+// w はゲーム上の重さで、物理上の質量とは別物（物理上の質量は 面積×density で Matter.js が計算する）
+
+// 豆の物理パラメータ
+// friction を低め・restitution を少しにして「滑りやすく、少し跳ねる」＝こぼれやすくしている
+// slop: 物体どうしのめり込みをどこまで許すか。小さいほど豆の山が沈み込みにくい
+// density は全豆共通なので、物理上の質量は面積に比例する（課題B ではここを豆ごとに変える予定）
 const BEAN_OPT = {
   friction: 0.12,
   frictionStatic: 0.3,
@@ -41,6 +65,9 @@ const BEAN_OPT = {
 const $ = id => document.getElementById(id);
 const cv = $('cv');
 const ctx = cv.getContext('2d');
+// 高解像度画面（Retina など）でぼやけないよう、キャンバスの実ピクセル数を dpr 倍にする
+// 描画時は setTransform(dpr, ...) で拡大するので、描画コードは論理座標のまま書ける
+// 3倍の端末もあるが、描画が重くなるので最大2倍に抑えている
 const dpr = Math.min(2, window.devicePixelRatio || 1);
 cv.width = W * dpr;
 cv.height = H * dpr;
@@ -55,16 +82,17 @@ let startTime = 0;
 let endTime = 0;
 let droppedCount = 0;      // こぼした豆の数
 let smoothWeight = 0;      // 表示用になめらかにした重さ
-let stableFrames = 0;
-let frame = 0;
+let stableFrames = 0;      // 器の豆が止まっている状態が何フレーム続いたか（動くと 0 に戻る）
+let frame = 0;             // 手の震えの sin 波に使う時間。物理1ステップで 0.5、1フレームで 1 進む
 let shownWeight = 0;       // 実際に表示している重さ
 
-let targetAngle = 0;
-let buttonDir = 0;
-const pointer = { x: 450, y: 200 };
-const keys = {};
+let targetAngle = 0;       // スプーンの目標角度（ホイール・キー・ボタンで変わる）
+let buttonDir = 0;         // 傾けるボタンを押している向き（-1 / 0 / 1）
+const pointer = { x: 450, y: 200 }; // スプーンの目標位置（論理座標）
+const keys = {};           // 押されているキー（小文字）
 
 let best = null;
+// localStorage はプライベートモードなどで例外を投げることがあるので try で囲む
 try {
   best = parseFloat(localStorage.getItem('cbg-best')) || null;
 } catch (e) {}
@@ -87,6 +115,8 @@ function wall(x, y, w, h, label) {
   });
 }
 
+// 出現率 p に従って豆の種類を選ぶ（重み付き抽選）
+// 0〜1 の乱数から p を順に引き、0 以下になった種類を選ぶ。浮動小数の誤差で残ったときは「中」
 function pickKind() {
   let r = Math.random();
   for (const k of KINDS) {
@@ -95,6 +125,8 @@ function pickKind() {
   return KINDS[1];
 }
 
+// 豆の形を多角形の頂点で作る
+// Matter.js には楕円の物体がないので、楕円を12角形で近似する（割れ豆は半円）
 function beanVertices(k) {
   const v = [];
   if (k.half) {
@@ -125,7 +157,9 @@ function makeBean(x, y) {
     },
     ...BEAN_OPT,
   });
+  // 少し傾けて置くことで、ビンの中で豆がきれいに積み重ならず、自然な山になる
   Body.setAngle(b, (Math.random() - 0.5) * 0.6);
+  // ゲーム用の情報は Matter.js の物体に bean プロパティとして持たせる（物理エンジンは無視する）
   b.bean = {
     k,
     w: k.w,
@@ -136,6 +170,8 @@ function makeBean(x, y) {
   return b;
 }
 
+// スプーンは「底」と「左右のフチ」の3つの長方形をくっつけた複合ボディ（U 字型）
+// 1つの長方形だと豆が横から落ちるので、フチで囲って豆を載せられるようにしている
 function makeSpoon() {
   const x = 450, y = 200;
   const opt = {
@@ -152,6 +188,8 @@ function makeSpoon() {
     frictionAir: 0,
     collisionFilter: opt.collisionFilter,
   });
+  // 複合ボディの position は「重心」で、フチの分だけくぼみの中心からずれる
+  // ポインタがくぼみの中心を指すように、このずれを覚えておいて controlSpoon で補正する
   spoonOffset = { x: s.position.x - x, y: s.position.y - y };
   return s;
 }
@@ -166,11 +204,16 @@ function spoonBowl() {
 function killBean(b) {
   if (b.bean.dead) return;
   b.bean.dead = true;
+  // カテゴリを CAT_DEAD に変え、mask から CAT_SPOON を外す → スプーンが素通りして、すくえなくなる
+  // 壁や豆とは引き続き当たるので、その場に残って積もる
   b.collisionFilter = { group: 0, category: CAT_DEAD, mask: CAT_WALL | CAT_BEAN | CAT_DEAD };
+  // スタート前の画面でも物理は動いているので、プレイ中に落ちた分だけ数える
   if (state === 'play') droppedCount++;
 }
 
 // 生きている豆が床・スケール・死んだ豆に触れたら脱落
+// 死んだ豆に触れても脱落させるのは、床に積もった豆の山の上に落ちた豆も「床に落ちた」扱いにするため
+// 接触ペアの bodyA / bodyB のどちらが豆かは決まっていないので、呼び出し側で両方向に呼ぶ
 function checkDrop(a, b) {
   if (!a.bean || a.bean.dead) return;
   const hitGround = b.label === 'floor' || b.label === 'scale' || (b.bean && b.bean.dead);
@@ -178,7 +221,10 @@ function checkDrop(a, b) {
 }
 
 // ===== 初期化 =====
+// リトライのたびにエンジンごと作り直す（豆の位置を1つずつ戻すより確実で簡単）
+// 古いエンジンに登録したイベントは、エンジンごと捨てられるので解除しなくてよい
 function reset() {
+  // 反復回数を既定値（6 / 4）より増やして、豆が何百粒も積み重なっても沈み込みや震えが起きにくくする
   engine = Engine.create({ positionIterations: 10, velocityIterations: 8 });
 
   Composite.add(engine.world, [
@@ -196,6 +242,7 @@ function reset() {
   ]);
 
   // ビンに豆を詰める
+  // 1段11粒で下から積む。x を少しずらすことで、落ちたときに崩れて自然に詰まる
   beans = [];
   for (let row = 0; beans.length < BEAN_COUNT; row++) {
     for (let c = 0; c < 11 && beans.length < BEAN_COUNT; c++) {
@@ -213,6 +260,7 @@ function reset() {
       checkDrop(p.bodyB, p.bodyA);
     }
   });
+  // 描画フレームごとではなく物理ステップごとに操作するため、beforeUpdate で呼ぶ
   Events.on(engine, 'beforeUpdate', controlSpoon);
 
   droppedCount = 0;
@@ -224,16 +272,23 @@ function reset() {
 }
 
 // ===== スプーンの操作（物理ステップごと） =====
+// スプーンの位置を直接書き換えず、「目標へ向かう速度」を設定して物理エンジンに動かしてもらう
+// 位置を直接動かすと物理的にはワープになり、豆にめり込んで弾き飛ばしたり、すり抜けたりするため
 function controlSpoon() {
   frame += 0.5;
 
   // 手の震えを加えた目標位置・角度
+  // 周期の違う sin 波を重ねると、規則的に見えない揺れになる。乱数で細かいブレも足す
+  // スタート前の画面では震えを弱くする
   const tremor = (state === 'play' ? 1 : 0.3) * TREMOR;
   const tx = pointer.x + (Math.sin(frame * 0.11) * 1.6 + Math.sin(frame * 0.037) * 1.2 + (Math.random() - 0.5) * 1.2) * tremor;
   const ty = pointer.y + (Math.cos(frame * 0.13) * 1.3 + (Math.random() - 0.5) * 1.2) * tremor;
   const ta = targetAngle + Math.sin(frame * 0.07) * 0.03 * tremor;
 
   // 目標への速度（上限 9）
+  // 目標との差の 0.4 倍を速度にする（離れているほど速く、近づくと遅くなる）
+  // 上限があるのは、速すぎると1ステップで豆を飛び越えてすり抜けるため
+  // 重心と目標の差は、スプーンの傾きに合わせて回した spoonOffset で補正する
   const r = rotate(spoonOffset, spoon.angle);
   let vx = (tx + r.x - spoon.position.x) * 0.4;
   let vy = (ty + r.y - spoon.position.y) * 0.4;
@@ -244,6 +299,7 @@ function controlSpoon() {
   }
 
   // 加速度を制限して急に動かないようにする
+  // 急発進・急停止すると、慣性で豆がスプーンから飛び出したり、豆を強く弾いたりするため
   const cur = spoon.velocity;
   let ax = vx - cur.x;
   let ay = vy - cur.y;
@@ -254,10 +310,14 @@ function controlSpoon() {
   }
   Body.setVelocity(spoon, { x: cur.x + ax, y: cur.y + ay });
 
+  // 角度も同じく、目標との差に比例した角速度で回す（上限あり）
+  // 豆が当たって回されても、毎ステップ上書きするので目標の角度に戻る
   const angVel = (ta - spoon.angle) * 0.3;
   Body.setAngularVelocity(spoon, Math.max(-0.07, Math.min(0.07, angVel)));
 
   // 重力を打ち消して宙に浮かせる
+  // スプーンを isStatic にすると豆を押せなくなるので、普通の物体のまま、重力と同じ大きさで上向きの力をかける
+  // Matter.js の重力は「質量 × gravity.y × gravity.scale」の力なので、その逆向きを加える
   Body.applyForce(spoon, spoon.position, {
     x: 0,
     y: -spoon.mass * engine.gravity.y * engine.gravity.scale,
@@ -265,6 +325,7 @@ function controlSpoon() {
 }
 
 // ===== 計量・判定（描画フレームごと） =====
+// 物理ステップごとではなく描画フレームごと（約60回/秒）に、重さの集計・表示・クリア/失格判定を行う
 function tick() {
   if (keys.a || keys.arrowleft  || buttonDir < 0) targetAngle = clampAngle(targetAngle - 0.045);
   if (keys.d || keys.arrowright || buttonDir > 0) targetAngle = clampAngle(targetAngle + 0.045);
@@ -279,6 +340,7 @@ function tick() {
     const d = b.bean;
     if (d.dead) continue;
 
+    // 画面の外に飛び出した豆は脱落させ、static にして物理計算から外す（落ち続けて計算を無駄にしないため）
     const p = b.position;
     if (p.y > H + 60 || p.x < -60 || p.x > W + 60) {
       killBean(b);
@@ -286,7 +348,11 @@ function tick() {
       continue;
     }
 
+    // 生きている豆（ビン・スプーン・器の中）の合計。失格判定に使う
+    // 課題A: w を浮動小数で足し続けると誤差がたまるので、mg の整数にする予定
     liveWeight += d.w;
+    // 豆の中心が器の範囲内にあれば器の重さに数える（課題B で接触力方式に置き換える予定）
+    // 0.22 は「止まっている」とみなす速さの閾値。完全に 0 にはならないので少し余裕を持たせる
     if (inRect(p, CUP)) {
       cupWeight += d.w;
       if (b.speed > 0.22) moving++;
@@ -297,12 +363,18 @@ function tick() {
   }
 
   // スケール表示（豆が動いている間はふらつく）
+  // smoothWeight は本当の重さに毎フレーム 18% ずつ近づく値（指数移動平均）
+  // 豆が入った瞬間に数値が跳ねず、本物のスケールのようにじわっと上がる
   smoothWeight += (cupWeight - smoothWeight) * 0.18;
+  // 「器の豆が全部止まっている」かつ「表示が本当の重さに追いついた」ときだけ、安定に向けて数える
   const settled = moving === 0 && Math.abs(smoothWeight - cupWeight) < 0.02;
   stableFrames = settled ? stableFrames + 1 : 0;
 
+  // 課題A: 丸めは Math.round、表示は toFixed(1) で方式が違い、10.35 などで食い違う
+  // → 四捨五入する関数をひとつ rules.js に作り、表示と判定の両方で使う予定
   const grams = Math.round(cupWeight * 10) / 10;
   const isStable = stableFrames >= STABLE_SHOW_FRAMES;
+  // 安定したら丸めた値をそのまま表示し、それまでは豆の動きの激しさ（energy）に応じて数値をふらつかせる
   shownWeight = isStable
     ? grams
     : Math.max(0, smoothWeight + (Math.random() - 0.5) * Math.min(energy * 0.04, 0.8));
@@ -322,11 +394,15 @@ function tick() {
   if (state !== 'play') return;
 
   // スプーンが器の上にある間はクリアにしない
+  // スプーンに載った豆も CUP の範囲に入って数えられてしまうため、スプーンを器から離すまで待つ
   const bc = spoonBowl();
   const spoonOverCup =
     bc.x > CUP.x1 - 10 && bc.x < CUP.x2 + 10 &&
     bc.y > CUP.y1 - 30 && bc.y < CUP.y2;
 
+  // クリア判定を先に行うので、両方の条件を満たしたときはクリアが優先される
+  // 失格: 生きている豆を全部集めても目標に届かない。1e-6 は浮動小数の誤差の逃げ
+  // 課題A: クリアは丸めた値、失格は丸める前の値で比べていて基準が違う → 9950mg 未満で失格にそろえる予定
   if (stableFrames >= STABLE_CLEAR_FRAMES && !spoonOverCup && grams >= TARGET_MIN && grams <= TARGET_MAX) {
     finish(true, grams, elapsed);
   } else if (liveWeight < TARGET_MIN - 1e-6) {
@@ -335,6 +411,10 @@ function tick() {
 }
 
 // ===== 描画 =====
+// 毎フレーム全体を描き直す（背景 → スケール → 豆 → 器とビン → スプーンの順。後に描いたものが手前）
+// 器とビンの壁を豆より後に描くことで、豆が壁にめり込んで見えても、壁の後ろに隠れる
+
+// ctx.roundRect は古いブラウザにないので、なければ角の丸くない四角で代用する
 function roundRect(x, y, w, h, r) {
   ctx.beginPath();
   if (ctx.roundRect) ctx.roundRect(x, y, w, h, r);
@@ -434,6 +514,7 @@ function drawScale() {
 function drawBeans() {
   for (const b of beans) {
     const d = b.bean;
+    // b.vertices は Matter.js が回転・移動を反映済みのワールド座標なので、そのまま描ける
     polygon(b.vertices);
     ctx.fillStyle = d.dead ? 'rgba(128,112,100,.55)' : `hsl(24,${d.s}%,${d.l}%)`;
     ctx.fill();
@@ -441,6 +522,7 @@ function drawBeans() {
     if (d.k.half) continue;
 
     // センターライン
+    // 豆のローカル座標で描くため、save → 豆の位置へ移動・回転 → 描画 → restore で元に戻す
     ctx.save();
     ctx.translate(b.position.x, b.position.y);
     ctx.rotate(b.angle);
@@ -514,6 +596,8 @@ function drawSpoon() {
 }
 
 function draw() {
+  // setTransform は変換を「上書き」する（scale は前の変換に「掛け算」で積み重なる）
+  // 毎フレーム呼んでも dpr 倍のまま変わらず、途中で変換が残っていてもここで元に戻る
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   drawBackground();
   drawScale();
@@ -523,15 +607,22 @@ function draw() {
 }
 
 // ===== メインループ =====
+// 固定タイムステップ: 画面の更新間隔（60Hz / 120Hz / カクつき）に関係なく、物理は常に一定の速さで進める
+// 経過時間を acc にためて、16.667ms たまるごとに物理を1フレーム分進める
+// 120Hz の画面では2回に1回しか物理が進まないが、ゲームの速さは60Hz の画面と同じになる
 const FRAME_MS = 16.667;
 let last = performance.now();
 let acc = 0;
 
 function loop(now) {
+  // 別タブから戻ったときなどに、たまった時間を一気に処理しないよう 100ms で打ち切る
   acc += Math.min(now - last, 100);
   last = now;
 
   // 60fps 1フレームにつき 120Hz で2回物理を進める（最大3フレーム分まで）
+  // 1回で 16.7ms 進めるより、8.3ms を2回のほうが、小さな豆がすり抜けにくい（サブステップ）
+  // 端末が遅くて追いつけないときは、3フレーム分で諦めて残りを捨てる
+  // （捨てないと処理が遅れる → さらに多く処理する → さらに遅れる、の悪循環になる）
   let n = 0;
   while (acc >= FRAME_MS && n < 3) {
     Engine.update(engine, 1000 / 120);
@@ -551,6 +642,8 @@ function showBest() {
   $('bestS').textContent = best ? `ベストタイム ${best.toFixed(1)} 秒` : '';
 }
 
+// 初回は起動時に reset() 済みで、スタート画面の間に豆がビンの中で落ち着いているので作り直さない
+// リトライ時だけ reset() で作り直す
 function start() {
   if (state !== 'ready') reset();
   state = 'play';
@@ -574,6 +667,8 @@ function finish(ok, grams, elapsed) {
 
   const share = `コーヒー豆 10gチャレンジ ${grams.toFixed(1)}g / ${elapsed.toFixed(1)}秒 / 犠牲になった豆 ${droppedCount}粒 #クソアプリ`;
 
+  // innerHTML に入れているのは数値と固定の文字列だけ（ユーザーが入力した文字列はない）なので、XSS の心配はない
+  // お湯の量は、豆1g に対してお湯16ml（ハンドドリップでよく使う比率 1:16）
   const card = $('card');
   card.innerHTML = ok
     ? `<h2>クリア！ ${grams.toFixed(1)}g</h2>
@@ -620,25 +715,34 @@ function finish(ok, grams, elapsed) {
 }
 
 // ===== 入力 =====
+// マウス・タッチ・ペンを Pointer Events でまとめて扱う
+// 画面上の座標（CSS ピクセル）を、キャンバスの表示サイズとの比率で論理座標（900×560）に変換する
+// 範囲を制限しているのは、スプーンを画面の外やカウンターの下に持っていけないようにするため
 function setPointer(e) {
   const r = cv.getBoundingClientRect();
+  // 注意: 45 は論理座標なので、画面が小さいスマホでは実際のずれが小さくなり、指でスプーンが隠れる
   const touchLift = e.pointerType === 'touch' ? 45 : 0; // 指で隠れないよう少し上に
   pointer.x = Math.max(20, Math.min(W - 20, (e.clientX - r.left) * W / r.width));
   pointer.y = Math.max(30, Math.min(485, (e.clientY - r.top) * H / r.height - touchLift));
 }
 
 cv.addEventListener('pointermove', setPointer);
+// setPointerCapture: 指やマウスがキャンバスの外に出ても、離すまで pointermove を受け取り続ける
 cv.addEventListener('pointerdown', e => {
   setPointer(e);
   try {
     cv.setPointerCapture(e.pointerId);
   } catch (_) {}
 });
+// ホイールでページがスクロールしないよう preventDefault する
+// passive なリスナーでは preventDefault が無視される。ブラウザの既定に頼らず passive: false を明示しておく
 cv.addEventListener('wheel', e => {
   e.preventDefault();
   targetAngle = clampAngle(targetAngle + Math.sign(e.deltaY) * 0.12);
 }, { passive: false });
 
+// キーは押している間だけ傾けたいので、押下状態を keys に記録し、tick() で毎フレーム見る
+// プレイ中は矢印キーでページがスクロールしないようにする
 addEventListener('keydown', e => {
   const k = e.key.toLowerCase();
   keys[k] = true;
@@ -649,6 +753,9 @@ addEventListener('keyup', e => {
   keys[e.key.toLowerCase()] = false;
 });
 
+// 傾けるボタンは押している間だけ有効
+// 指がボタンの外へずれたとき（pointerleave）や、OS に操作を奪われたとき（pointercancel）にも止める
+// これがないと、ボタンから指を離したのに傾き続けることがある
 for (const b of document.querySelectorAll('[data-dir]')) {
   b.addEventListener('pointerdown', () => {
     buttonDir = +b.dataset.dir;
@@ -665,6 +772,7 @@ $('lvB').onclick = () => {
 $('startB').onclick = start;
 
 // ===== 起動 =====
+// スタート画面の裏でも物理とループは動かしておき、豆がビンの中で落ち着いた状態から始められるようにする
 showBest();
 reset();
 requestAnimationFrame(loop);

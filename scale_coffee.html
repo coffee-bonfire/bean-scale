@@ -17,6 +17,8 @@
        LAYOUT: 控えめな見出し → ゲーム筐体 → 操作ボタン → 実装メモ */
 
     /* ===== ベース ===== */
+    /* light-dark(ライト用, ダーク用) … OS のダークモード設定に合わせて色を切り替える
+       data-theme 属性で、どちらかに固定することもできる */
     :root {
       color-scheme: light dark;
       --bg:    light-dark(#f4ece1, #1a1310);
@@ -137,6 +139,10 @@
       border-radius: 14px;
       overflow: hidden;
     }
+    /* 表示サイズは CSS で決め、中身の解像度は main.js で決める（cv.width = 900 × dpr）
+       aspect-ratio で論理サイズ 900×560 と同じ縦横比を保つので、座標の変換は比率を掛けるだけで済む
+       touch-action: none … キャンバス上で指を動かしてもページがスクロール・ズームしないようにする
+       cursor: none … マウスカーソルを消し、スプーンそのものを動かしている感覚にする */
     canvas {
       display: block;
       width: 100%;
@@ -144,6 +150,7 @@
       touch-action: none;
       cursor: none;
     }
+    /* キャンバスの上に重ねるオーバーレイ（スタート画面・結果画面）。hidden 属性で出し入れする */
     .ov {
       position: absolute;
       inset: 0;
@@ -203,6 +210,8 @@
       margin-top: 10px;
       align-items: center;
     }
+    /* user-select: none … 長押ししても文字選択やコピーのメニューが出ないようにする
+       touch-action: none … 押している間に指がずれても、スクロールにならないようにする */
     .ctl button {
       background: #f1e6d8;
       color: #2a1b12;
@@ -219,6 +228,7 @@
       flex: 1 1 240px;
     }
 
+    /* スマホでは HUD を 2列×2段にする（キャンバス自体のサイズ対応は未着手。README のスマホ対応を参照） */
     @media (max-width: 600px) {
       .hud    { grid-template-columns: 1fr 1fr; }
       .ov ul  { font-size: 14px; }
@@ -247,7 +257,7 @@
   <!-- 見出し -->
   <div class="band band--header">
     <header class="wrap">
-      <h1>コーヒー豆 10gチャレンジ</h1>
+      <h1>コーヒー豆10gを計ろう！</h1>
       <p>ビンの豆をスプーンですくって、器にぴったり 10.0〜10.3g。こぼした豆は二度と戻りません。</p>
       <span class="tag">クソアプリ Advent Calendar 用プロトタイプ</span>
     </header>
@@ -326,6 +336,9 @@
       </section>
     </div>
   </div>
+  <!-- Matter.js は普通の script として読み込み、グローバル変数 Matter を作る
+       main.js は type="module" なので、HTML の解析が終わってから実行される（defer と同じ）。順番は Matter.js → main.js になる
+       module は file:// では読み込めないので、ローカルでも http サーバー経由で開く -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/matter-js/0.19.0/matter.min.js"></script>
   <script type="module" src="main.js"></script>
   </body>
