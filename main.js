@@ -744,9 +744,17 @@ cv.addEventListener('pointerdown', e => {
 });
 // ホイールでページがスクロールしないよう preventDefault する
 // passive なリスナーでは preventDefault が無視される。ブラウザの既定に頼らず passive: false を明示しておく
+// 傾ける量はスクロール量（deltaY）に比例させ、1回あたり最大 0.12 ラジアンに抑える
+// 以前は Math.sign で向きだけを見て毎回 0.12 傾けていたが、Mac のトラックパッドは二本指で1回なでるだけで
+// wheel イベントが数十回届くため、一気に真横まで倒れてしまっていた
+// マウスのホイールは1目盛りで deltaY が 100 前後なので、今までとほぼ同じ 0.12 になる
+// deltaMode が 1（行単位。Firefox のマウスホイールなど）のときは、1行を 33px 相当とみなしてピクセルに直す
+// スタート画面と結果画面ではオーバーレイがキャンバスを覆っているので、このイベントはプレイ中にしか届かない
 cv.addEventListener('wheel', e => {
   e.preventDefault();
-  targetAngle = clampAngle(targetAngle + Math.sign(e.deltaY) * 0.12);
+  const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+  const step = Math.max(-0.12, Math.min(0.12, dy * 0.0012));
+  targetAngle = clampAngle(targetAngle + step);
 }, { passive: false });
 
 // キーは押している間だけ傾けたいので、押下状態を keys に記録し、tick() で毎フレーム見る
