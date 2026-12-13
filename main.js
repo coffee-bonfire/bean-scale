@@ -5,6 +5,7 @@ import { roundGrams, judge } from './rules.js';
 // 2. loop() が毎フレーム呼ばれ、物理を2ステップ進める → tick() で計量・判定 → draw() で描画
 // 3. 物理ステップのたびに controlSpoon() がスプーンをポインタへ近づける（beforeUpdate イベント）
 // 4. 豆が床などに触れたら collisionStart イベントで灰色（dead）にする
+// 5. 物理ステップのたびに collectCupForce() が器にかかる力を集計する（afterUpdate イベント）→ tick() で重さに直す
 // 座標はすべて論理座標（900×560）。CSS で縮小表示しても、物理と判定はこの座標系で動く
 
 // Matter.js は CDN の <script> でグローバル変数 Matter として読み込まれる（import ではない）
@@ -17,6 +18,7 @@ const H = 560;          // 論理高さ
 const FLOOR = 520;      // カウンター上面の y
 const TREMOR = 1;       // 手の震えの強さ
 const SPOON_ACC = 0.45; // スプーンの最大加速度（1ステップあたり）
+const STEP_MS = 1000 / 120; // 物理1ステップで進める時間（ms）。重さの計算でも使う
 
 // 目標範囲（mg）。下限は含み、上限は含まない（rules.js の judge に渡す）
 // 表示を四捨五入するので、表示 10.0〜10.3g は 9950mg 以上 10350mg 未満になる
@@ -34,9 +36,9 @@ const BEAN_COUNT = 260;
 const CAT_WALL = 1, CAT_SPOON = 2, CAT_BEAN = 4, CAT_DEAD = 8;
 const WALL_FILTER = { group: 0, category: CAT_WALL, mask: CAT_BEAN | CAT_DEAD };
 
-// 重さを量る範囲（器の内側）と、ビンの内側
+// 器の内側と、ビンの内側
 // 物理の物体ではなく、判定用の長方形。豆の中心がこの中にあるかで数える（inRect）
-// 課題B: CUP で数える方式をやめ、器にかかる接触力から重さを出す予定
+// 重さは器にかかる接触力から出すので、CUP は「器の豆が動いているか」の判定とスプーンの位置の判定にだけ使う
 const CUP = { x1: 600, x2: 780, y1: 368, y2: 470 };
 const JAR = { x1: 70,  x2: 250, y1: 175, y2: 500 };
 
@@ -47,20 +49,28 @@ const KINDS = [
   { k: '小',   w: 120, rx: 6.2, ry: 4.2, p: 0.25 },
   { k: '割れ', w: 70, rx: 6.4, ry: 4.4, p: 0.05, half: true },
 ];
-// 豆の比重
 // p（出現率）の合計は 1.0 にする（pickKind が順に引いていくため）
-// w はゲーム上の重さで、物理上の質量とは別物（物理上の質量は 面積×density で Matter.js が計算する）
+
+// 物理上の質量 = ゲーム上の重さ w（mg）× MASS_PER_MG
+// 質量を w に比例させないと、器にかかる力から重さを出したときに豆の種類で誤差が出る
+// （面積×共通の密度だと、割れ豆は 1mg あたりの質量が大きい豆より約 6% 小さく、軽く量られてしまう）
+// 0.00078 は、以前の共通の密度（0.0012）で決まっていた質量の平均に合わせた値。豆の動きの手ざわりはほぼ変わらない
+const MASS_PER_MG = 0.00078;
+
+// 重さは、直近 WEIGH_FRAMES フレーム分の「器にかかる力」の平均から出す
+// 豆が止まって見えても、物理エンジンの中では細かく振動していて、1フレームだけだと ±0.2g ほどぶれる
+// 30 フレーム（約 0.5 秒）の平均なら、止まった状態のぶれは ±0.02g 以内に収まる（Node 上で試して確認）
+const WEIGH_FRAMES = 30;
 
 // 豆の物理パラメータ
 // friction を低め・restitution を少しにして「滑りやすく、少し跳ねる」＝こぼれやすくしている
 // slop: 物体どうしのめり込みをどこまで許すか。小さいほど豆の山が沈み込みにくい
-// density は全豆共通なので、物理上の質量は面積に比例する（課題B ではここを豆ごとに変える予定）
+// density（密度）はここでは決めず、makeBean で質量を w に比例させる
 const BEAN_OPT = {
   friction: 0.12,
   frictionStatic: 0.3,
   restitution: 0.15,
   frictionAir: 0.006,
-  density: 0.0012,
   slop: 0.03,
 };
 
@@ -88,6 +98,9 @@ let smoothWeight = 0;      // 表示用になめらかにした重さ（mg）
 let stableFrames = 0;      // 器の豆が止まっている状態が何フレーム続いたか（動くと 0 に戻る）
 let frame = 0;             // 手の震えの sin 波に使う時間。物理1ステップで 0.5、1フレームで 1 進む
 let shownWeight = 0;       // 実際に表示している重さ（mg。表示するときに roundGrams で g に直す）
+let cupImpulse = 0;        // 前回の tick() から、器が豆などから受けた下向きの力積の合計
+let cupSteps = 0;          // 前回の tick() から進んだ物理ステップ数
+let weighHistory = [];     // 直近のフレームの重さ（mg）。最大 WEIGH_FRAMES 個
 
 let targetAngle = 0;       // スプーンの目標角度（ホイール・キー・ボタンで変わる）
 let buttonDir = 0;         // 傾けるボタンを押している向き（-1 / 0 / 1）
@@ -160,6 +173,8 @@ function makeBean(x, y) {
     },
     ...BEAN_OPT,
   });
+  // 質量を w に比例させる（密度 = 質量 ÷ 面積 は setMass が計算し直す）
+  Body.setMass(b, k.w * MASS_PER_MG);
   // 少し傾けて置くことで、ビンの中で豆がきれいに積み重ならず、自然な山になる
   Body.setAngle(b, (Math.random() - 0.5) * 0.6);
   // ゲーム用の情報は Matter.js の物体に bean プロパティとして持たせる（物理エンジンは無視する）
@@ -223,6 +238,45 @@ function checkDrop(a, b) {
   if (hitGround) killBean(a);
 }
 
+// ===== 計量（物理ステップごと） =====
+// 器（label が 'cup' の壁）が、触れている物体から受けた力の下向きの成分を足す
+// 豆を直接数えるのではなく力を量るので、豆の山の上の豆も、スプーンで押した分も、本物のスケールのように重さに出る
+//
+// Matter.js 0.19 の仕組み:
+// - 接触ペアの contact.normalImpulse（押す向き）と contact.tangentImpulse（摩擦の向き）に、
+//   そのステップで加えた力積が入っている。速度の計算が終わった afterUpdate の時点で読む
+// - 力積は bodyB に +、bodyA に - の向きで加わる。器が A なら符号を反転して「器が受けた力」にする
+// - 器の側面に寄りかかった豆も、摩擦（tangentImpulse）を通して重さを器に預けるので、摩擦の分も足す
+// collisionActive イベントは「前のステップから続いている接触」しか含まないので、使わずにペアの一覧を直接見る
+// （新しく触れたステップの力を取りこぼさないため）
+function collectCupForce() {
+  for (const pair of engine.pairs.list) {
+    if (!pair.isActive) continue;
+    const a = pair.collision.parentA;
+    const b = pair.collision.parentB;
+    const aIsCup = a.label === 'cup';
+    const bIsCup = b.label === 'cup';
+    // 器どうし（器の底と側面）や、器と関係のない接触は飛ばす
+    if (aIsCup === bIsCup) continue;
+
+    const { normal, tangent } = pair.collision;
+    let impulseY = 0;
+    for (const c of pair.activeContacts) {
+      impulseY += normal.y * c.normalImpulse + tangent.y * c.tangentImpulse;
+    }
+    cupImpulse += aIsCup ? -impulseY : impulseY;
+  }
+  cupSteps++;
+}
+
+// 1ステップ分の力積を mg に直す
+// Matter.js の重力は1ステップで 質量 × gravity.y × gravity.scale × STEP_MS² の力積になる
+// 止まっている豆なら、器が受ける力積はちょうどこの重力の分なので、割り算すると w の合計（mg）に戻る
+function impulseToMg(impulse) {
+  const g = engine.gravity;
+  return impulse / (MASS_PER_MG * g.y * g.scale * STEP_MS * STEP_MS);
+}
+
 // ===== 初期化 =====
 // リトライのたびにエンジンごと作り直す（豆の位置を1つずつ戻すより確実で簡単）
 // 古いエンジンに登録したイベントは、エンジンごと捨てられるので解除しなくてよい
@@ -265,10 +319,14 @@ function reset() {
   });
   // 描画フレームごとではなく物理ステップごとに操作するため、beforeUpdate で呼ぶ
   Events.on(engine, 'beforeUpdate', controlSpoon);
+  Events.on(engine, 'afterUpdate', collectCupForce);
 
   droppedCount = 0;
   smoothWeight = 0;
   stableFrames = 0;
+  cupImpulse = 0;
+  cupSteps = 0;
+  weighHistory = [];
   targetAngle = 0;
   pointer.x = 450;
   pointer.y = 200;
@@ -333,7 +391,6 @@ function tick() {
   if (keys.a || keys.arrowleft  || buttonDir < 0) targetAngle = clampAngle(targetAngle - 0.045);
   if (keys.d || keys.arrowright || buttonDir > 0) targetAngle = clampAngle(targetAngle + 0.045);
 
-  let cupWeight = 0;   // 器の中の豆の重さ（mg）
   let moving = 0;      // 器の中で動いている豆の数
   let energy = 0;      // 器の中の豆の速さの合計
   let liveWeight = 0;  // 生きている豆の重さの合計（mg）
@@ -354,16 +411,29 @@ function tick() {
     // 生きている豆（ビン・スプーン・器の中）の合計。失格判定に使う
     // w は mg の整数なので、何百回足しても浮動小数の誤差がたまらない
     liveWeight += d.w;
-    // 豆の中心が器の範囲内にあれば器の重さに数える（課題B で接触力方式に置き換える予定）
+    // 器の中の豆が動いているかを調べる（安定ランプとふらつきに使う。重さは数えない）
     // 0.22 は「止まっている」とみなす速さの閾値。完全に 0 にはならないので少し余裕を持たせる
     if (inRect(p, CUP)) {
-      cupWeight += d.w;
       if (b.speed > 0.22) moving++;
       energy += b.speed;
     } else if (inRect(p, JAR)) {
       jarCount++;
     }
   }
+
+  // 器にかかる力から重さを出す
+  // 前回の tick() から物理が進んでいれば、1ステップあたりの平均を履歴に足す
+  // 120Hz の画面では物理が進まない tick() もある（loop を参照）ので、そのときは履歴を変えない
+  if (cupSteps > 0) {
+    weighHistory.push(impulseToMg(cupImpulse / cupSteps));
+    if (weighHistory.length > WEIGH_FRAMES) weighHistory.shift();
+    cupImpulse = 0;
+    cupSteps = 0;
+  }
+  // 器の重さ（mg）。履歴の平均で、小数になる。力の計算の都合でわずかに負になることがあるので 0 で止める
+  const cupWeight = weighHistory.length
+    ? Math.max(0, weighHistory.reduce((sum, w) => sum + w, 0) / weighHistory.length)
+    : 0;
 
   // スケール表示（豆が動いている間はふらつく）
   // smoothWeight は本当の重さに毎フレーム 18% ずつ近づく値（指数移動平均）
@@ -397,7 +467,7 @@ function tick() {
   if (state !== 'play') return;
 
   // スプーンが器の上にある間はクリアにしない
-  // スプーンに載った豆も CUP の範囲に入って数えられてしまうため、スプーンを器から離すまで待つ
+  // スプーンで器の豆を押していると、その分だけ重く量られるため、スプーンを器から離すまで待つ
   const bc = spoonBowl();
   const spoonOverCup =
     bc.x > CUP.x1 - 10 && bc.x < CUP.x2 + 10 &&
@@ -633,8 +703,8 @@ function loop(now) {
   // （捨てないと処理が遅れる → さらに多く処理する → さらに遅れる、の悪循環になる）
   let n = 0;
   while (acc >= FRAME_MS && n < 3) {
-    Engine.update(engine, 1000 / 120);
-    Engine.update(engine, 1000 / 120);
+    Engine.update(engine, STEP_MS);
+    Engine.update(engine, STEP_MS);
     acc -= FRAME_MS;
     n++;
   }
