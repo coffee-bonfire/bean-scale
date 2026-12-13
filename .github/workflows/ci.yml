@@ -1,0 +1,66 @@
+# CI: push と PR のたびに、rules.js の境界値テスト（node --test）を実行する
+# main ブランチへの push でテストが通ったときだけ、ゲームを GitHub Pages に公開する
+# npm パッケージに依存していないので、npm install の手順はない
+name: Test and Deploy to GitHub Pages
+
+on:
+  push:
+  pull_request:
+
+# 基本はリポジトリの中身を読むだけなので、権限は読み取りに絞る（公開する job だけ追加で権限を与える）
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      # リポジトリのファイルを取り出す
+      - uses: actions/checkout@v5
+
+      # ローカルと同じ Node.js 22 を使う（node --test の自動探索には 20 以上が必要）
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      # *.test.js を探して実行する。1つでも失敗すると終了コードが 0 以外になり、CI が失敗になる
+      - run: node --test
+
+  deploy:
+    # test が成功したときだけ動く
+    needs: test
+    # PR や main 以外のブランチへの push では公開しない
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # GitHub Pages への公開に必要な権限
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    # 公開先の環境。Actions の画面に公開された URL が表示される
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    # 公開が重なったときは、途中のものを止めずに順番に処理する
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+
+      # ゲームに必要なファイルだけを _site に集める
+      # README・テスト・package.json などは公開しない（Matter.js とフォントは CDN から読み込むので不要）
+      - run: |
+          mkdir _site
+          cp index.html main.js rules.js _site/
+
+      - uses: actions/configure-pages@v5
+
+      # _site の中身を、GitHub Pages に公開するためのファイルとしてまとめる
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+
+      # まとめたファイルを GitHub Pages に公開する
+      - id: deployment
+        uses: actions/deploy-pages@v4
