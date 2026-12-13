@@ -1,4 +1,4 @@
-import { roundGrams, judge } from './rules.js';
+import { roundGrams, judge, droppedYen, titleFor } from './rules.js';
 
 // ===== 全体の流れ =====
 // 1. 起動時に reset() で物理ワールド（壁・豆・スプーン）を作る
@@ -27,7 +27,10 @@ const TARGET_MAX = 10350;
 // 「安定」表示の少し後にクリアさせることで、ランプが点いたのをプレイヤーが目で見てからクリアになる
 const STABLE_SHOW_FRAMES = 40;  // 「安定」表示に必要なフレーム数
 const STABLE_CLEAR_FRAMES = 45; // クリア判定に必要なフレーム数
-const BEAN_COUNT = 260;
+// ビンの豆の数。豆1粒は平均 147.5mg なので、110粒で約 16.2g
+// 失格は残りが 9.95g 未満になったときなので、こぼせるのは約 6.3g（約 42粒）まで
+// 雑に運ぶと2〜3回でピンチになり、「慎重に運ぶか、速く運ぶか」の判断がゲームになる
+const BEAN_COUNT = 110;
 
 // 衝突カテゴリ
 // 値はビットフラグ（1, 2, 4, 8）。mask は「当たる相手のカテゴリ」を | でまとめたもの
@@ -95,6 +98,7 @@ let state = 'ready';       // 'ready' | 'play' | 'clear' | 'fail'
 let startTime = 0;
 let endTime = 0;
 let droppedCount = 0;      // こぼした豆の数
+let droppedMg = 0;         // こぼした豆の重さの合計（mg）。結果画面で金額にする
 let smoothWeight = 0;      // 表示用になめらかにした重さ（mg）
 let stableFrames = 0;      // 器の豆が止まっている状態が何フレーム続いたか（動くと 0 に戻る）
 let frame = 0;             // 手の震えの sin 波に使う時間。物理1ステップで 0.5、1フレームで 1 進む
@@ -243,7 +247,10 @@ function killBean(b) {
   // 壁や豆とは引き続き当たるので、その場に残って積もる
   b.collisionFilter = { group: 0, category: CAT_DEAD, mask: CAT_WALL | CAT_BEAN | CAT_DEAD };
   // スタート前の画面でも物理は動いているので、プレイ中に落ちた分だけ数える
-  if (state === 'play') droppedCount++;
+  if (state === 'play') {
+    droppedCount++;
+    droppedMg += b.bean.w;
+  }
 }
 
 // 生きている豆が床・スケール・死んだ豆に触れたら脱落
@@ -339,6 +346,7 @@ function reset() {
   Events.on(engine, 'afterUpdate', collectCupForce);
 
   droppedCount = 0;
+  droppedMg = 0;
   smoothWeight = 0;
   stableFrames = 0;
   cupImpulse = 0;
@@ -500,9 +508,9 @@ function tick() {
     minMg: TARGET_MIN,
     maxMg: TARGET_MAX,
   });
-  // finish には結果画面に出す g の値を渡す
-  if (result === 'clear') finish(true, roundGrams(cupWeight), elapsed);
-  else if (result === 'fail') finish(false, roundGrams(cupWeight), elapsed);
+  // finish には mg のまま渡す（表示用の g への丸めと称号の判定は finish の中で行う）
+  if (result === 'clear') finish(true, cupWeight, elapsed);
+  else if (result === 'fail') finish(false, cupWeight, elapsed);
 }
 
 // ===== 描画 =====
@@ -780,11 +788,15 @@ function start() {
   state = 'play';
   startTime = performance.now();
   droppedCount = 0;
+  droppedMg = 0;
   $('ov').hidden = true;
 }
 
-function finish(ok, grams, elapsed) {
+function finish(ok, cupMg, elapsed) {
   state = ok ? 'clear' : 'fail';
+  const grams = roundGrams(cupMg);
+  const yen = droppedYen(droppedMg);
+  const title = titleFor({ cupMg, droppedCount });
   endTime = elapsed;
 
   let newBest = false;
@@ -796,17 +808,24 @@ function finish(ok, grams, elapsed) {
     } catch (e) {}
   }
 
-  const share = `コーヒー豆 10gチャレンジ ${grams.toFixed(1)}g / ${elapsed.toFixed(1)}秒 / 犠牲になった豆 ${droppedCount}粒 #クソアプリ`;
+  // シェアの文面。称号があれば先頭に付ける
+  const share = (title ? `【${title}】` : '') +
+    `コーヒー豆 10gチャレンジ ${grams.toFixed(1)}g / ${elapsed.toFixed(1)}秒 / 床にこぼした豆 ${droppedCount}粒（¥${yen}分） #クソアプリ`;
 
   // innerHTML に入れているのは数値と固定の文字列だけ（ユーザーが入力した文字列はない）なので、XSS の心配はない
+  // 称号とこぼした金額は、クリアでも失格でも出す
+  const titleHtml = title ? `<p class="title">称号「${title}」</p>` : '';
+  const lossHtml = `<p>あなたは ¥${yen} 分の豆を床にこぼしました（${droppedCount} 粒）</p>`;
   const card = $('card');
   card.innerHTML = ok
     ? `<h2>クリア！ ${grams.toFixed(1)}g</h2>
+       ${titleHtml}
        <p>タイム ${elapsed.toFixed(1)} 秒${newBest ? '（ベスト更新）' : ''}</p>
-       <p>犠牲になった豆 ${droppedCount} 粒</p>`
+       ${lossHtml}`
     : `<h2>失格…</h2>
+       ${titleHtml}
        <p>残りの豆を全部集めても 10g に届きません。</p>
-       <p>犠牲になった豆 ${droppedCount} 粒</p>`;
+       ${lossHtml}`;
 
   const row = document.createElement('div');
   row.style.marginTop = '12px';

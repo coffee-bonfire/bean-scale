@@ -47,7 +47,6 @@
     }
     .band--header { padding-bottom: 12px; }
     .band--game   { padding-top: 0; }
-    .band--memo   { padding-top: 8px; }
     .wrap {
       max-width: 960px;
       margin: 0 auto;
@@ -176,6 +175,12 @@
       padding-left: 1.2em;
       font-size: 15px;
     }
+    /* 結果画面の称号（例：称号「神の手」）。スケールの液晶と同じ黄緑で目立たせる */
+    .ov .title {
+      color: var(--lcd);
+      font-weight: 800;
+      font-size: 18px;
+    }
     .ov .best {
       font-size: 14px;
       opacity: .8;
@@ -233,23 +238,6 @@
       .hud    { grid-template-columns: 1fr 1fr; }
       .ov ul  { font-size: 14px; }
     }
-
-    /* ===== 実装メモ ===== */
-    .memo {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
-      gap: 20px;
-    }
-    .memo h3 {
-      font-size: 18px;
-      margin: 0 0 6px;
-    }
-    .memo ul {
-      margin: 0;
-      padding-left: 1.2em;
-      color: var(--sub);
-    }
-    .memo li { margin-bottom: 4px; }
   </style>
 </head>
 
@@ -313,29 +301,6 @@
     </div>
   </div>
 
-  <!-- 実装メモ -->
-  <div class="band band--memo">
-    <div class="wrap memo">
-      <section>
-        <h3>入っているクソ要素</h3>
-        <ul>
-          <li>豆は4種類：大 0.18g・中 0.15g・小 0.12g、たまに割れ豆 0.07g</li>
-          <li>手の震え（スプーンが常にプルプルする）</li>
-          <li>豆は滑りやすく、山盛りにすると運ぶ途中でこぼれる</li>
-          <li>スケールは豆が動くと数値がふらつき、止まるまで「安定」しない</li>
-        </ul>
-      </section>
-      <section>
-        <h3>調整しやすい場所（コード内）</h3>
-        <ul>
-          <li><code>KINDS</code>：豆の大きさ・重さ・出現率</li>
-          <li><code>BEAN_OPT</code>：摩擦・反発（こぼれやすさ）</li>
-          <li><code>SPOON</code>：スプーンのくぼみの幅と深さ（容量）</li>
-          <li><code>TREMOR</code>：手の震えの強さ</li>
-        </ul>
-      </section>
-    </div>
-  </div>
   <!-- Matter.js は普通の script として読み込み、グローバル変数 Matter を作る
        main.js は type="module" なので、HTML の解析が終わってから実行される（defer と同じ）。順番は Matter.js → main.js になる
        module は file:// では読み込めないので、ローカルでも http サーバー経由で開く -->
