@@ -1,3 +1,5 @@
+import { roundGrams, judge } from './rules.js';
+
 // ===== 全体の流れ =====
 // 1. 起動時に reset() で物理ワールド（壁・豆・スプーン）を作る
 // 2. loop() が毎フレーム呼ばれ、物理を2ステップ進める → tick() で計量・判定 → draw() で描画
@@ -16,9 +18,10 @@ const FLOOR = 520;      // カウンター上面の y
 const TREMOR = 1;       // 手の震えの強さ
 const SPOON_ACC = 0.45; // スプーンの最大加速度（1ステップあたり）
 
-// 課題A: この2つは rules.js に移し、mg の整数＋引数で受け取る形にする予定
-const TARGET_MIN = 10.0;
-const TARGET_MAX = 10.3;
+// 目標範囲（mg）。下限は含み、上限は含まない（rules.js の judge に渡す）
+// 表示を四捨五入するので、表示 10.0〜10.3g は 9950mg 以上 10350mg 未満になる
+const TARGET_MIN = 9950;
+const TARGET_MAX = 10350;
 // 「安定」表示の少し後にクリアさせることで、ランプが点いたのをプレイヤーが目で見てからクリアになる
 const STABLE_SHOW_FRAMES = 40;  // 「安定」表示に必要なフレーム数
 const STABLE_CLEAR_FRAMES = 45; // クリア判定に必要なフレーム数
@@ -37,12 +40,12 @@ const WALL_FILTER = { group: 0, category: CAT_WALL, mask: CAT_BEAN | CAT_DEAD };
 const CUP = { x1: 600, x2: 780, y1: 368, y2: 470 };
 const JAR = { x1: 70,  x2: 250, y1: 175, y2: 500 };
 
-// 豆の種類（k: 名前, w: 重さg, rx/ry: 半径, p: 出現率, half: 割れ豆）
+// 豆の種類（k: 名前, w: 重さmg, rx/ry: 半径, p: 出現率, half: 割れ豆）
 const KINDS = [
-  { k: '大',   w: 0.18, rx: 7.6, ry: 5.2, p: 0.30 },
-  { k: '中',   w: 0.15, rx: 6.9, ry: 4.7, p: 0.40 },
-  { k: '小',   w: 0.12, rx: 6.2, ry: 4.2, p: 0.25 },
-  { k: '割れ', w: 0.07, rx: 6.4, ry: 4.4, p: 0.05, half: true },
+  { k: '大',   w: 180, rx: 7.6, ry: 5.2, p: 0.30 },
+  { k: '中',   w: 150, rx: 6.9, ry: 4.7, p: 0.40 },
+  { k: '小',   w: 120, rx: 6.2, ry: 4.2, p: 0.25 },
+  { k: '割れ', w: 70, rx: 6.4, ry: 4.4, p: 0.05, half: true },
 ];
 // 豆の比重
 // p（出現率）の合計は 1.0 にする（pickKind が順に引いていくため）
@@ -81,10 +84,10 @@ let state = 'ready';       // 'ready' | 'play' | 'clear' | 'fail'
 let startTime = 0;
 let endTime = 0;
 let droppedCount = 0;      // こぼした豆の数
-let smoothWeight = 0;      // 表示用になめらかにした重さ
+let smoothWeight = 0;      // 表示用になめらかにした重さ（mg）
 let stableFrames = 0;      // 器の豆が止まっている状態が何フレーム続いたか（動くと 0 に戻る）
 let frame = 0;             // 手の震えの sin 波に使う時間。物理1ステップで 0.5、1フレームで 1 進む
-let shownWeight = 0;       // 実際に表示している重さ
+let shownWeight = 0;       // 実際に表示している重さ（mg。表示するときに roundGrams で g に直す）
 
 let targetAngle = 0;       // スプーンの目標角度（ホイール・キー・ボタンで変わる）
 let buttonDir = 0;         // 傾けるボタンを押している向き（-1 / 0 / 1）
@@ -330,10 +333,10 @@ function tick() {
   if (keys.a || keys.arrowleft  || buttonDir < 0) targetAngle = clampAngle(targetAngle - 0.045);
   if (keys.d || keys.arrowright || buttonDir > 0) targetAngle = clampAngle(targetAngle + 0.045);
 
-  let cupWeight = 0;   // 器の中の豆の重さ
+  let cupWeight = 0;   // 器の中の豆の重さ（mg）
   let moving = 0;      // 器の中で動いている豆の数
   let energy = 0;      // 器の中の豆の速さの合計
-  let liveWeight = 0;  // 生きている豆の重さの合計
+  let liveWeight = 0;  // 生きている豆の重さの合計（mg）
   let jarCount = 0;    // ビンの中の豆の数
 
   for (const b of beans) {
@@ -349,7 +352,7 @@ function tick() {
     }
 
     // 生きている豆（ビン・スプーン・器の中）の合計。失格判定に使う
-    // 課題A: w を浮動小数で足し続けると誤差がたまるので、mg の整数にする予定
+    // w は mg の整数なので、何百回足しても浮動小数の誤差がたまらない
     liveWeight += d.w;
     // 豆の中心が器の範囲内にあれば器の重さに数える（課題B で接触力方式に置き換える予定）
     // 0.22 は「止まっている」とみなす速さの閾値。完全に 0 にはならないので少し余裕を持たせる
@@ -367,20 +370,20 @@ function tick() {
   // 豆が入った瞬間に数値が跳ねず、本物のスケールのようにじわっと上がる
   smoothWeight += (cupWeight - smoothWeight) * 0.18;
   // 「器の豆が全部止まっている」かつ「表示が本当の重さに追いついた」ときだけ、安定に向けて数える
-  const settled = moving === 0 && Math.abs(smoothWeight - cupWeight) < 0.02;
+  // 20mg（0.02g）以内まで追いついたら「追いついた」とみなす
+  const settled = moving === 0 && Math.abs(smoothWeight - cupWeight) < 20;
   stableFrames = settled ? stableFrames + 1 : 0;
 
-  // 課題A: 丸めは Math.round、表示は toFixed(1) で方式が違い、10.35 などで食い違う
-  // → 四捨五入する関数をひとつ rules.js に作り、表示と判定の両方で使う予定
-  const grams = Math.round(cupWeight * 10) / 10;
   const isStable = stableFrames >= STABLE_SHOW_FRAMES;
-  // 安定したら丸めた値をそのまま表示し、それまでは豆の動きの激しさ（energy）に応じて数値をふらつかせる
+  // 安定したら本当の重さをそのまま表示し、それまでは豆の動きの激しさ（energy）に応じて数値をふらつかせる
+  // ふらつきの幅は最大 800mg（0.8g）
   shownWeight = isStable
-    ? grams
-    : Math.max(0, smoothWeight + (Math.random() - 0.5) * Math.min(energy * 0.04, 0.8));
+    ? cupWeight
+    : Math.max(0, smoothWeight + (Math.random() - 0.5) * Math.min(energy * 40, 800));
 
   // HUD
-  $('wv').textContent = shownWeight.toFixed(1);
+  // 表示も判定も rules.js の roundGrams で丸めるので、「表示は 10.3 なのにクリアしない」といった食い違いが起きない
+  $('wv').textContent = roundGrams(shownWeight).toFixed(1);
   $('st').classList.toggle('on', isStable);
   $('dv').textContent = droppedCount + '粒';
   $('jv').textContent = jarCount + '粒';
@@ -400,14 +403,19 @@ function tick() {
     bc.x > CUP.x1 - 10 && bc.x < CUP.x2 + 10 &&
     bc.y > CUP.y1 - 30 && bc.y < CUP.y2;
 
-  // クリア判定を先に行うので、両方の条件を満たしたときはクリアが優先される
-  // 失格: 生きている豆を全部集めても目標に届かない。1e-6 は浮動小数の誤差の逃げ
-  // 課題A: クリアは丸めた値、失格は丸める前の値で比べていて基準が違う → 9950mg 未満で失格にそろえる予定
-  if (stableFrames >= STABLE_CLEAR_FRAMES && !spoonOverCup && grams >= TARGET_MIN && grams <= TARGET_MAX) {
-    finish(true, grams, elapsed);
-  } else if (liveWeight < TARGET_MIN - 1e-6) {
-    finish(false, grams, elapsed);
-  }
+  // クリア・失格の判定は rules.js の judge に任せる（Matter.js に依存しないので node --test でテストできる）
+  // クリア判定には「安定」表示より少し長い STABLE_CLEAR_FRAMES を使う
+  const result = judge({
+    cupMg: cupWeight,
+    liveMg: liveWeight,
+    isStable: stableFrames >= STABLE_CLEAR_FRAMES,
+    spoonOverCup,
+    minMg: TARGET_MIN,
+    maxMg: TARGET_MAX,
+  });
+  // finish には結果画面に出す g の値を渡す
+  if (result === 'clear') finish(true, roundGrams(cupWeight), elapsed);
+  else if (result === 'fail') finish(false, roundGrams(cupWeight), elapsed);
 }
 
 // ===== 描画 =====
@@ -502,7 +510,7 @@ function drawScale() {
   ctx.fillStyle = '#b8e986';
   ctx.font = '20px "Share Tech Mono",monospace';
   ctx.textAlign = 'right';
-  ctx.fillText(shownWeight.toFixed(1) + ' g', 736, 509);
+  ctx.fillText(roundGrams(shownWeight).toFixed(1) + ' g', 736, 509);
 
   // 安定ランプ
   ctx.fillStyle = stableFrames >= STABLE_SHOW_FRAMES ? '#b8e986' : '#b8e98633';
