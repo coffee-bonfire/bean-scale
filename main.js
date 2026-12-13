@@ -189,25 +189,41 @@ function makeBean(x, y) {
   return b;
 }
 
-// スプーンは「底」と「左右のフチ」の3つの長方形をくっつけた複合ボディ（U 字型）
-// 1つの長方形だと豆が横から落ちるので、フチで囲って豆を載せられるようにしている
+// スプーンのくぼみの形（横から見た計量スプーン）
+// くぼみは下半分の楕円。rx：横の半径（幅の半分）、ry：深さ、thick：金属の厚み、segments：楕円を何本の板で近似するか
+// 以前は幅 138px の U 字型で、ビンの内側（180px）いっぱいだった。本物のスプーンに近づけるため幅 68px にした
+// 1回ですくえる豆は減るので、往復の回数は増える。こぼれにくいよう、深さは幅の半分より少し小さい 30px にしている
+const SPOON = { rx: 34, ry: 30, thick: 5, segments: 10 };
+
+// スプーンは、下半分の楕円に沿って細い長方形（板）を並べた複合ボディ
+// Matter.js には曲がった物体がないので、短い板を少しずつ傾けてつなぎ、なめらかなくぼみに近づける
+// 板どうしのすき間から豆が抜けないよう、板の長さを 2px 長くして重ねている
 function makeSpoon() {
-  const x = 450, y = 200;
+  const x = 450, y = 200; // くぼみの中心（フチの高さ）
   const opt = {
     friction: 0.15,
     density: 0.03,
     collisionFilter: { group: 0, category: CAT_SPOON, mask: CAT_WALL | CAT_BEAN },
   };
+  const parts = [];
+  for (let i = 0; i < SPOON.segments; i++) {
+    // 角度 0（右のフチ）→ π/2（いちばん深いところ）→ π（左のフチ）。canvas は y が下向きなので sin が正だと下になる
+    const a0 = Math.PI * i / SPOON.segments;
+    const a1 = Math.PI * (i + 1) / SPOON.segments;
+    const p0 = { x: x + Math.cos(a0) * SPOON.rx, y: y + Math.sin(a0) * SPOON.ry };
+    const p1 = { x: x + Math.cos(a1) * SPOON.rx, y: y + Math.sin(a1) * SPOON.ry };
+    const len = Math.hypot(p1.x - p0.x, p1.y - p0.y) + 2;
+    parts.push(Bodies.rectangle((p0.x + p1.x) / 2, (p0.y + p1.y) / 2, len, SPOON.thick, {
+      ...opt,
+      angle: Math.atan2(p1.y - p0.y, p1.x - p0.x),
+    }));
+  }
   const s = Body.create({
-    parts: [
-      Bodies.rectangle(x,      y + 18, 136, 9, opt), // 底（幅広）
-      Bodies.rectangle(x - 66, y - 2,  6,  44, opt), // 左のフチ（深め）
-      Bodies.rectangle(x + 66, y - 2,  6,  44, opt), // 右のフチ（柄は当たり判定なしで描画だけ）
-    ],
+    parts,
     frictionAir: 0,
     collisionFilter: opt.collisionFilter,
   });
-  // 複合ボディの position は「重心」で、フチの分だけくぼみの中心からずれる
+  // 複合ボディの position は「重心」で、くぼみの分だけ中心（フチの高さ）より下にずれる
   // ポインタがくぼみの中心を指すように、このずれを覚えておいて controlSpoon で補正する
   spoonOffset = { x: s.position.x - x, y: s.position.y - y };
   return s;
@@ -490,7 +506,7 @@ function tick() {
 }
 
 // ===== 描画 =====
-// 毎フレーム全体を描き直す（背景 → スケール → 豆 → 器とビン → スプーンの順。後に描いたものが手前）
+// 毎フレーム全体を描き直す（背景 → スケール → 豆 → スプーンの柄 → 器とビン → スプーンのすくう部分の順。後に描いたものが手前）
 // 器とビンの壁を豆より後に描くことで、豆が壁にめり込んで見えても、壁の後ろに隠れる
 
 // ctx.roundRect は古いブラウザにないので、なければ角の丸くない四角で代用する
@@ -647,31 +663,66 @@ function drawCupAndJar() {
   ctx.fillRect(254, 190, 3, 296);
 }
 
-function drawSpoon() {
+// スプーンの柄（描画のみ。当たり判定はない）
+// 右のフチから斜め上に HANDLE_TILT（約 29°）傾けて伸ばす。根元は細く、先に向かって太くなる（本物のスプーンの柄の形）
+// 柄が水平だと、ビンや器の中ですくったときに柄の先が壁を突き抜けて見えていた
+// 斜めにしても、深くすくうと柄の途中が壁と重なる。そこで draw() で壁より先に描き、壁（ガラス）の奥を通っているように見せる
+// 当たり判定を付けないのは、付けると柄が縁に引っかかって、ビンの底のほうの豆がすくえなくなるため
+const HANDLE_TILT = -0.5;
+const HANDLE_LEN = 120;
+function drawSpoonHandle() {
   ctx.fillStyle = '#d4d9dd';
   ctx.strokeStyle = '#7f878e';
   ctx.lineWidth = 1.2;
 
-  // 柄（描画のみ）
   const bc = spoonBowl();
   ctx.save();
   ctx.translate(bc.x, bc.y);
   ctx.rotate(spoon.angle);
-  roundRect(66, -26, 120, 8, 4);
-  ctx.fill();
-  ctx.stroke();
+  ctx.translate(SPOON.rx, 0); // 右のフチ
+  ctx.rotate(HANDLE_TILT);
+  // 根元の幅 4px → 先の幅 9px の細長い形。先は丸くする
+  const L = HANDLE_LEN;
   ctx.beginPath();
-  ctx.ellipse(178, -22, 10, 6, 0, 0, Math.PI * 2);
+  ctx.moveTo(-2, -2);
+  ctx.lineTo(L - 14, -4.5);
+  ctx.quadraticCurveTo(L + 4, -6, L + 4, 0);
+  ctx.quadraticCurveTo(L + 4, 6, L - 14, 4.5);
+  ctx.lineTo(-2, 2);
+  ctx.closePath();
   ctx.fill();
   ctx.stroke();
   ctx.restore();
+}
 
-  // 底とフチ（parts[0] は複合ボディ本体なので除く）
-  for (const p of spoon.parts.slice(1)) {
-    polygon(p.vertices);
-    ctx.fill();
-    ctx.stroke();
-  }
+// スプーンのくぼみ（当たり判定のある部分）
+// 物理の板をそのまま描くと角ばって見えるので、同じ楕円に沿った三日月形をなめらかに描く
+// 中の豆が見えるよう、くぼみの内側は塗らず、金属の厚みの部分だけを描く
+function drawSpoonBowl() {
+  const bc = spoonBowl();
+  const h = SPOON.thick / 2;
+  ctx.save();
+  ctx.translate(bc.x, bc.y);
+  ctx.rotate(spoon.angle);
+
+  // 金属の厚みの部分：外側の楕円を右→下→左、内側の楕円を左→下→右とたどって閉じる
+  ctx.fillStyle = '#d4d9dd';
+  ctx.strokeStyle = '#7f878e';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, SPOON.rx + h, SPOON.ry + h, 0, 0, Math.PI);
+  ctx.ellipse(0, 0, SPOON.rx - h, SPOON.ry - h, 0, Math.PI, 0, true);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // 金属のつや（外側に沿った細い明るい線）
+  ctx.strokeStyle = '#ffffffb0';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, SPOON.rx + h - 1.5, SPOON.ry + h - 1.5, 0, Math.PI * 0.6, Math.PI * 0.9);
+  ctx.stroke();
+  ctx.restore();
 }
 
 function draw() {
@@ -681,8 +732,9 @@ function draw() {
   drawBackground();
   drawScale();
   drawBeans();
+  drawSpoonHandle(); // 柄は壁の奥を通って見えるよう、ビンと器より先に描く
   drawCupAndJar();
-  drawSpoon();
+  drawSpoonBowl();
 }
 
 // ===== メインループ =====
