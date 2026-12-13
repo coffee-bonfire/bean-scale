@@ -747,13 +747,11 @@ function finish(ok, grams, elapsed) {
   const share = `コーヒー豆 10gチャレンジ ${grams.toFixed(1)}g / ${elapsed.toFixed(1)}秒 / 犠牲になった豆 ${droppedCount}粒 #クソアプリ`;
 
   // innerHTML に入れているのは数値と固定の文字列だけ（ユーザーが入力した文字列はない）なので、XSS の心配はない
-  // お湯の量は、豆1g に対してお湯16ml（ハンドドリップでよく使う比率 1:16）
   const card = $('card');
   card.innerHTML = ok
     ? `<h2>クリア！ ${grams.toFixed(1)}g</h2>
        <p>タイム ${elapsed.toFixed(1)} 秒${newBest ? '（ベスト更新）' : ''}</p>
-       <p>犠牲になった豆 ${droppedCount} 粒</p>
-       <p style="opacity:.85">お湯 ${Math.round(grams * 16)}ml で抽出しました ☕</p>`
+       <p>犠牲になった豆 ${droppedCount} 粒</p>`
     : `<h2>失格…</h2>
        <p>残りの豆を全部集めても 10g に届きません。</p>
        <p>犠牲になった豆 ${droppedCount} 粒</p>`;
