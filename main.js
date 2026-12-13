@@ -32,9 +32,10 @@ const BEAN_COUNT = 260;
 // 衝突カテゴリ
 // 値はビットフラグ（1, 2, 4, 8）。mask は「当たる相手のカテゴリ」を | でまとめたもの
 // Matter.js では、A の mask に B のカテゴリが入り、かつ B の mask に A のカテゴリが入っているときだけ衝突する
-// 既知の不具合: 壁の mask に CAT_SPOON がなく、スプーンの mask にも CAT_WALL がないので、スプーンが壁をすり抜ける
+// スプーンと壁（ビン・器・スケール・床）は、お互いの mask に相手のカテゴリを入れて衝突させる
+// 以前はどちらにも入っておらず、スプーンが壁をすり抜けていた
 const CAT_WALL = 1, CAT_SPOON = 2, CAT_BEAN = 4, CAT_DEAD = 8;
-const WALL_FILTER = { group: 0, category: CAT_WALL, mask: CAT_BEAN | CAT_DEAD };
+const WALL_FILTER = { group: 0, category: CAT_WALL, mask: CAT_SPOON | CAT_BEAN | CAT_DEAD };
 
 // 器の内側と、ビンの内側
 // 物理の物体ではなく、判定用の長方形。豆の中心がこの中にあるかで数える（inRect）
@@ -195,7 +196,7 @@ function makeSpoon() {
   const opt = {
     friction: 0.15,
     density: 0.03,
-    collisionFilter: { group: 0, category: CAT_SPOON, mask: CAT_BEAN },
+    collisionFilter: { group: 0, category: CAT_SPOON, mask: CAT_WALL | CAT_BEAN },
   };
   const s = Body.create({
     parts: [
