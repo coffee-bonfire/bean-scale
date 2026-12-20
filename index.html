@@ -14,7 +14,7 @@
        IDEA: 本物のキッチンスケールとガラスのキャニスター
        PICTURE: 木のカウンターに並ぶビン・器・スケール・スプーン（ゲーム画面そのもの）
        COLOUR and TYPE: 焙煎ブラウン主体＋クリーム、LCDグリーンを差し色 / M PLUS Rounded 1c + Share Tech Mono
-       LAYOUT: 控えめな見出し → ゲーム筐体 → 操作ボタン → 実装メモ */
+       LAYOUT: 控えめな見出し → ゲーム筐体 → 操作ボタン → 遊び方 */
 
     /* ===== ベース ===== */
     /* light-dark(ライト用, ダーク用) … OS のダークモード設定に合わせて色を切り替える
@@ -154,7 +154,7 @@
       position: absolute;
       inset: 0;
       display: grid;
-      place-items: center;
+      place-items: safe center; /* 中身がはみ出すときは上端から並べる（ただの center だと、上側がスクロールしても見えない） */
       background: #1a1310d9;
       color: #f6ecdf;
       text-align: center;
@@ -169,12 +169,6 @@
       line-height: 1.15;
     }
     .ov p { margin: 0 0 6px; }
-    .ov ul {
-      text-align: left;
-      margin: 8px 0 14px;
-      padding-left: 1.2em;
-      font-size: 15px;
-    }
     /* 結果画面の称号（例：称号「神の手」）。スケールの液晶と同じ黄緑で目立たせる */
     .ov .title {
       color: var(--lcd);
@@ -233,10 +227,95 @@
       flex: 1 1 240px;
     }
 
-    /* スマホでは HUD を 2列×2段にする（キャンバス自体のサイズ対応は未着手。README のスマホ対応を参照） */
+    /* 遊び方（ゲームの下） */
+    .how h2 {
+      font-size: 20px;
+      margin: 0 0 6px;
+    }
+    .how ul {
+      margin: 0;
+      padding-left: 1.2em;
+      font-size: 15px;
+    }
+
+    /* 「横向きにすると遊びやすい」の案内。スマホの縦画面でだけ出す */
+    .rotate {
+      display: none;
+      margin: 0 0 6px;
+      color: #f1e6d8;
+      font-size: 13px;
+      text-align: center;
+    }
+
+    /* ===== スマホの縦画面 =====
+       余白を詰めて、キャンバスを画面の幅いっぱいに近づける */
     @media (max-width: 600px) {
-      .hud    { grid-template-columns: 1fr 1fr; }
-      .ov ul  { font-size: 14px; }
+      .band         { padding: 12px; }
+      .band--game   { padding: 0; }
+      .housing      { border-radius: 0; padding: 6px; }
+      .stage        { border-radius: 8px; }
+      .hud          { grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px; }
+      .ov           { padding: 8px; font-size: 14px; }
+      .ov h2        { margin-bottom: 4px; }
+      .ov p         { margin-bottom: 2px; }
+      /* 傾けるボタン2つを左に寄せる。右手の指でスプーンを動かし、左手の親指で傾けられる */
+      .ctl button   { flex: 1 1 0; padding: 0 6px; min-height: 56px; }
+      .ctl #lvB     { order: 1; }
+      .ctl span     { display: none; }
+    }
+    @media (max-width: 600px) and (orientation: portrait) {
+      .rotate { display: block; }
+    }
+
+    /* ===== スマホの横画面 =====
+       左：傾けるボタン ／ 中央：キャンバス ／ 右：HUD の3列にして、ゲームだけで画面をちょうど埋める
+       見出しは隠し、遊び方は下にスクロールすると見える
+       高さ 500px 以下で見分ける（スマホは横向きで 440px 以下、タブレットは 700px 以上ある）
+       dvh … アドレスバーの出し入れに合わせて変わる、実際に見えている高さ */
+    @media (orientation: landscape) and (max-height: 500px) {
+      .band--header { display: none; }
+      .band--game   { padding: 0; }
+      .housing {
+        --side-l: 72px;
+        --side-r: 88px;
+        --gap: 6px;
+        max-width: none;
+        height: 100dvh;
+        padding: 4px 6px;
+        border-radius: 0;
+        display: grid;
+        /* 中央は「高さいっぱいに広げた幅」と「左右の列を除いた残りの幅」の小さいほう */
+        grid-template-columns:
+          minmax(var(--side-l), 1fr)
+          min((100dvh - 8px) * 900 / 560, 100vw - var(--side-l) - var(--side-r) - var(--gap) * 2 - 12px)
+          minmax(var(--side-r), 1fr);
+        grid-template-areas: "ctl stage hud";
+        gap: var(--gap);
+        align-items: center;
+      }
+      .stage { grid-area: stage; border-radius: 8px; }
+      .hud {
+        grid-area: hud;
+        grid-template-columns: 1fr;
+        gap: 6px;
+        margin: 0;
+      }
+      .hud div   { padding: 4px 8px; }
+      .hud small { font-size: 12px; }
+      .hud b     { font-size: 20px; }
+      .hud b.unit { font-size: 14px; }
+      .hud .w i  { display: block; margin: 0; }
+      .ctl {
+        grid-area: ctl;
+        align-self: stretch;
+        flex-flow: column;
+        align-items: stretch;
+        margin: 0;
+      }
+      .ctl button { flex: 2 1 0; padding: 0 4px; font-size: 14px; }
+      .ctl #lvB   { order: 1; flex-grow: 1; padding: 0; font-size: 13px; }
+      .ctl span   { display: none; }
+      .ov         { padding: 8px; }
     }
   </style>
 </head>
@@ -253,7 +332,8 @@
 
   <!-- ゲーム筐体 -->
   <div class="band band--game">
-    <div class="wrap housing">
+    <div class="wrap housing" id="housing">
+      <p class="rotate">📱 横向きにすると、画面が大きくなって遊びやすいです</p>
       <div class="hud">
         <div class="w">
           <small>スケール</small>
@@ -278,16 +358,10 @@
         <div class="ov" id="ov">
           <div class="card" id="card">
             <h2>10.0〜10.3g を計れ</h2>
-            <ul>
-              <li>マウス（スマホは指）でスプーンを動かす</li>
-              <li>ホイール・A / D キー・下のボタンでスプーンを傾ける</li>
-              <li>器の重さが 10.0〜10.3g で「安定」したらクリア</li>
-              <li>入れすぎたら器からすくってビンに戻せる</li>
-              <li>床やスケールに落ちた豆は灰色になり、もう拾えない</li>
-              <li>残りの豆を全部集めても 10g に届かなくなったら失格</li>
-            </ul>
+            <p>ビンの豆をスプーンですくって、右の器へ。</p>
             <p class="best" id="bestS"></p>
             <button class="go" id="startB">スタート</button>
+            <button class="ghost" id="howB">遊び方</button>
           </div>
         </div>
       </div>
@@ -299,6 +373,21 @@
         <span>ボタンは押している間だけ傾きます。S キーで水平に戻ります。</span>
       </div>
     </div>
+  </div>
+
+  <!-- 遊び方（小さい画面ではキャンバスの上に収まらないので、ゲームの下に置く） -->
+  <div class="band">
+    <section class="wrap how" id="how">
+      <h2>遊び方</h2>
+      <ul>
+        <li>マウス（スマホは指）でスプーンを動かす</li>
+        <li>ホイール・A / D キー・「傾ける」ボタン（押している間だけ）でスプーンを傾ける</li>
+        <li>器の重さが 10.0〜10.3g で「安定」したらクリア</li>
+        <li>入れすぎたら器からすくってビンに戻せる</li>
+        <li>床やスケールに落ちた豆は灰色になり、もう拾えない</li>
+        <li>残りの豆を全部集めても 10g に届かなくなったら失格</li>
+      </ul>
+    </section>
   </div>
 
   <!-- Matter.js は普通の script として読み込み、グローバル変数 Matter を作る
