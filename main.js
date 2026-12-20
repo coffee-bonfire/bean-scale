@@ -790,6 +790,11 @@ function start() {
   droppedCount = 0;
   droppedMg = 0;
   $('ov').hidden = true;
+  // スマホでは、遊び方を見てスクロールしたままだと HUD やボタンが画面の外に残るので、ゲームを画面の上端に合わせる
+  // （条件は index.html のスマホ用の @media 2つと同じ）
+  if (matchMedia('(max-width: 600px), (orientation: landscape) and (max-height: 500px)').matches) {
+    $('housing').scrollIntoView();
+  }
 }
 
 function finish(ok, cupMg, elapsed) {
@@ -866,12 +871,33 @@ function finish(ok, cupMg, elapsed) {
 // マウス・タッチ・ペンを Pointer Events でまとめて扱う
 // 画面上の座標（CSS ピクセル）を、キャンバスの表示サイズとの比率で論理座標（900×560）に変換する
 // 範囲を制限しているのは、スプーンを画面の外やカウンターの下に持っていけないようにするため
+const POINTER_MAX_Y = 485;
+
+// 指で隠れないよう、スプーンを指より TOUCH_LIFT_PX だけ上に出す
+// 論理座標ではなく画面上のピクセルで決めるので、キャンバスがどの大きさで表示されても、見た目のずれは同じになる
+// （以前は論理座標で 45 だったので、幅 360px の端末では 17px しかずれず、指の下に隠れていた）
+const TOUCH_LIFT_PX = 48;
+// ただし、いつも 48px ずらすと、スプーンをビンの底まで下ろすのに、指をキャンバスの下へはみ出させる必要がある
+// 横画面ではキャンバスのすぐ下が画面の端なので、底に届かない
+// そこで、下の TOUCH_EASE の範囲ではずれを少しずつ減らし、指が TOUCH_BOTTOM に来たときにちょうど底へ届くようにする
+const TOUCH_BOTTOM = H - 10; // 指の y（論理座標）
+const TOUCH_EASE = 200;      // ずれを減らし始める範囲（論理座標）
+
+// 指の y（論理座標）から、上へずらす量（論理座標）を求める。scale は「画面上の px ÷ 論理座標」
+function touchLift(y, scale) {
+  const lift = TOUCH_LIFT_PX / scale;
+  const liftAtBottom = Math.min(lift, TOUCH_BOTTOM - POINTER_MAX_Y);
+  const t = Math.max(0, Math.min(1, (y - (TOUCH_BOTTOM - TOUCH_EASE)) / TOUCH_EASE));
+  return lift + (liftAtBottom - lift) * t;
+}
+
 function setPointer(e) {
   const r = cv.getBoundingClientRect();
-  // 注意: 45 は論理座標なので、画面が小さいスマホでは実際のずれが小さくなり、指でスプーンが隠れる
-  const touchLift = e.pointerType === 'touch' ? 45 : 0; // 指で隠れないよう少し上に
-  pointer.x = Math.max(20, Math.min(W - 20, (e.clientX - r.left) * W / r.width));
-  pointer.y = Math.max(30, Math.min(485, (e.clientY - r.top) * H / r.height - touchLift));
+  const x = (e.clientX - r.left) * W / r.width;
+  const y = (e.clientY - r.top) * H / r.height;
+  const lift = e.pointerType === 'touch' ? touchLift(y, r.height / H) : 0;
+  pointer.x = Math.max(20, Math.min(W - 20, x));
+  pointer.y = Math.max(30, Math.min(POINTER_MAX_Y, y - lift));
 }
 
 cv.addEventListener('pointermove', setPointer);
@@ -926,6 +952,8 @@ $('lvB').onclick = () => {
   targetAngle = 0;
 };
 $('startB').onclick = start;
+// <a href="#how"> にすると URL に #how が付き、シェアの URL（location.href）にも混ざるので、ボタンにしている
+$('howB').onclick = () => $('how').scrollIntoView();
 
 // ===== 起動 =====
 // スタート画面の裏でも物理とループは動かしておき、豆がビンの中で落ち着いた状態から始められるようにする
